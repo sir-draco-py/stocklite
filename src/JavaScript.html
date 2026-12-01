@@ -1,0 +1,276 @@
+<script>
+(function () {
+  const $ = (s) => document.querySelector(s);
+  const state = { products: [], low: 5, file: null, deleteId: null, saving: false, pending: {}, stockId: null };
+
+  const run = (fn, ...args) => new Promise((resolve, reject) => {
+    google.script.run.withSuccessHandler(resolve)
+      .withFailureHandler((e) => reject(new Error((e && e.message) || String(e))))[fn](...args);
+  });
+  const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const ic = (n) => '<svg class="ic"><use href="#i-' + n + '"/></svg>';
+  const rupiah = (n) => new Intl.NumberFormat('id-ID', { style: 'currency', currency: 'IDR', maximumFractionDigits: 0 }).format(n);
+  const dateFmt = (iso) => { const d = new Date(iso); return isNaN(d) ? '-' : d.toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' }); };
+
+  function cond(p) { return p.stock === 0 ? 'out' : p.stock <= state.low ? 'low' : 'ok'; }
+  function statusOf(p) {
+    if (p.status === 'Inactive') return { cls: 'off', label: 'Nonaktif' };
+    const c = cond(p);
+    return c === 'out' ? { cls: 'bad', label: 'Habis' } : c === 'low' ? { cls: 'warn', label: 'Stok rendah' } : { cls: 'ok', label: 'Tersedia' };
+  }
+  const badge = (p) => { const s = statusOf(p); return '<span class="badge ' + s.cls + '">' + s.label + '</span>'; };
+  const thumb = (p) => '<div class="thumb">' + (p.imageUrl ? '<img src="' + esc(p.imageUrl) + '" alt="" loading="lazy">' : esc((p.name || '?').charAt(0).toUpperCase())) + '</div>';
+
+  function toast(msg, type) {
+    const el = document.createElement('div');
+    el.className = 'toast' + (type === 'error' ? ' error' : '');
+    el.textContent = msg; $('#toasts').appendChild(el);
+    setTimeout(() => el.remove(), type === 'error' ? 6000 : 3000);
+  }
+
+  async function load() {
+    $('#loader').hidden = false;
+    try {
+      const d = await run('getAppData');
+      state.products = d.products; state.low = d.lowThreshold;
+      renderAll();
+    } catch (e) { toast(e.message, 'error'); }
+    finally { $('#loader').hidden = true; }
+  }
+
+  /* ---------- Dashboard ---------- */
+  function renderDashboard() {
+    const P = state.products, A = P.filter((p) => p.status === 'Active');
+    const low = A.filter((p) => cond(p) === 'low'), out = A.filter((p) => cond(p) === 'out'), ok = A.length - low.length - out.length;
+    const qty = P.reduce((s, p) => s + p.stock, 0), val = P.reduce((s, p) => s + p.stock * p.price, 0);
+    $('#stats').innerHTML = [
+      ['Total produk', P.length, 'box', ''], ['Total kuantitas stok', qty.toLocaleString('id-ID'), 'dash', ''],
+      ['Nilai inventaris', rupiah(val), 'up', ''], ['Stok rendah', low.length, 'warn', low.length ? 'warn' : ''], ['Stok habis', out.length, 'warn', out.length ? 'bad' : '']
+    ].map((x) => '<div class="stat"><div class="stat-top"><span>' + x[0] + '</span><span class="chip ' + x[3] + '">' + ic(x[2]) + '</span></div><div class="value" title="' + esc(x[1]) + '">' + x[1] + '</div></div>').join('');
+
+    const by = {};
+    P.forEach((p) => { const c = by[p.category] || (by[p.category] = { n: 0, q: 0 }); c.n++; c.q += p.stock; });
+    const cats = Object.keys(by).sort((a, b) => by[b].n - by[a].n).slice(0, 6), max = cats.length ? by[cats[0]].n : 1;
+    $('#cats').innerHTML = cats.length ? cats.map((c) => '<div class="hrow"><span class="lbl" title="' + esc(c) + '">' + esc(c) + '</span><div class="track"><span style="width:' + (by[c].n / max * 100) + '%"></span></div><b>' + by[c].n + ' produk</b></div>').join('') : '<p class="hint">Belum ada data kategori.</p>';
+
+    const t = A.length, pc = (n) => (t ? n / t * 100 : 0);
+    $('#health').innerHTML = t === 0 ? '<p class="hint">Belum ada produk aktif.</p>' :
+      '<div class="bar"><span style="width:' + pc(ok) + '%;background:var(--ok)"></span><span style="width:' + pc(low.length) + '%;background:#D9922B"></span><span style="width:' + pc(out.length) + '%;background:var(--bad)"></span></div><div class="legend">' +
+      '<div><span class="dot" style="background:var(--ok)"></span>Tersedia<b>' + ok + '</b></div>' +
+      '<div><span class="dot" style="background:#D9922B"></span>Stok rendah (≤ ' + state.low + ')<b>' + low.length + '</b></div>' +
+      '<div><span class="dot" style="background:var(--bad)"></span>Habis<b>' + out.length + '</b></div></div>';
+
+    const need = low.concat(out).sort((a, b) => a.stock - b.stock).slice(0, 5);
+    $('#attention').innerHTML = need.length ? need.map((p) => '<div class="li">' + thumb(p) + '<div class="meta"><div class="name">' + esc(p.name) + '</div><div class="s">Sisa ' + p.stock + ' · ' + esc(p.category) + '</div></div>' + badge(p) + '<button class="icon-btn" data-act="inc" data-id="' + esc(p.id) + '"' + (state.pending[p.id] ? ' disabled' : '') + ' aria-label="Tambah stok">' + ic('plus') + '</button></div>').join('') : '<p class="hint">Semua stok aman. Tidak ada produk yang perlu diisi ulang.</p>';
+
+    const rec = P.slice().sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 5);
+    $('#recent').innerHTML = rec.length ? rec.map((p) => '<div class="li">' + thumb(p) + '<div class="meta"><div class="name">' + esc(p.name) + '</div><div class="s">' + esc(p.category) + ' · ' + dateFmt(p.createdAt) + '</div></div>' + badge(p) + '</div>').join('') : '<p class="hint">Produk yang baru ditambahkan akan muncul di sini.</p>';
+  }
+
+  /* ---------- Inventori ---------- */
+  function renderCategories() {
+    const cats = Array.from(new Set(state.products.map((p) => p.category))).sort();
+    const sel = $('#filter-category'), cur = sel.value;
+    sel.innerHTML = '<option value="">Semua kategori</option>' + cats.map((c) => '<option>' + esc(c) + '</option>').join('');
+    sel.value = cats.indexOf(cur) !== -1 ? cur : '';
+    $('#category-list').innerHTML = cats.map((c) => '<option value="' + esc(c) + '"></option>').join('');
+  }
+
+  const sorters = {
+    'new': (a, b) => b.createdAt.localeCompare(a.createdAt), name: (a, b) => a.name.localeCompare(b.name, 'id'),
+    'stock-asc': (a, b) => a.stock - b.stock, 'stock-desc': (a, b) => b.stock - a.stock, 'price-desc': (a, b) => b.price - a.price
+  };
+
+  function renderTable() {
+    const q = $('#search').value.trim().toLowerCase(), cat = $('#filter-category').value, st = $('#filter-status').value, sk = $('#filter-stock').value;
+    const list = state.products.filter((p) => (!q || p.name.toLowerCase().indexOf(q) !== -1) && (!cat || p.category === cat) && (!st || p.status === st) && (!sk || (p.status === 'Active' && cond(p) === sk)))
+      .sort(sorters[$('#sort').value]);
+    $('#count').textContent = list.length === state.products.length ? state.products.length + ' produk' : list.length + ' dari ' + state.products.length + ' produk';
+
+    $('#rows').innerHTML = list.map((p) => {
+      const id = esc(p.id), busy = !!state.pending[p.id], dis = busy ? ' disabled' : '';
+      return '<tr><td><div class="pc">' + thumb(p) + '<div><div class="name">' + esc(p.name) + '</div><div class="s"><span class="hide-lg">' + id + '</span><span class="show-sm"> ' + esc(p.category) + ' · ' + rupiah(p.price) + '</span></div></div></div></td>' +
+        '<td class="hide-sm">' + esc(p.category) + '</td><td class="num hide-sm">' + rupiah(p.price) + '</td>' +
+        '<td><div class="stk"' + (busy ? ' style="opacity:.55;cursor:progress" aria-busy="true"' : '') + '><button data-act="dec" data-id="' + id + '"' + dis + ' aria-label="Kurangi stok">' + ic('minus') + '</button><span>' + p.stock + '</span><button data-act="inc" data-id="' + id + '"' + dis + ' aria-label="Tambah stok">' + ic('plus') + '</button></div></td>' +
+        '<td>' + badge(p) + '</td>' +
+        '<td><div class="acts"><button class="icon-btn" data-act="stock" data-id="' + id + '"' + dis + ' aria-label="Catat stok" title="Catat stok masuk/keluar">' + ic('swap') + '</button><button class="icon-btn" data-act="edit" data-id="' + id + '" aria-label="Ubah">' + ic('edit') + '</button><button class="icon-btn danger" data-act="del" data-id="' + id + '" aria-label="Hapus">' + ic('trash') + '</button></div></td></tr>';
+    }).join('');
+
+    const empty = $('#empty');
+    if (list.length === 0) {
+      empty.hidden = false;
+      empty.innerHTML = '<span class="empty-ic">' + ic('box') + '</span>' + (state.products.length === 0
+        ? '<h3>Belum ada produk</h3><div>Tambahkan produk pertama untuk mulai memantau stok.</div><button class="btn btn-primary" data-act="add">' + ic('plus') + 'Tambah produk</button>'
+        : '<h3>Tidak ada hasil</h3><div>Ubah kata kunci atau filter untuk melihat produk lain.</div>');
+    } else { empty.hidden = true; empty.innerHTML = ''; }
+  }
+
+  function renderAll() { renderDashboard(); renderCategories(); renderTable(); }
+
+  function showView(v) {
+    document.querySelectorAll('.view').forEach((el) => { el.hidden = el.id !== 'view-' + v; });
+    document.querySelectorAll('.nav-item').forEach((b) => b.classList.toggle('active', b.dataset.view === v));
+    window.scrollTo(0, 0);
+    if (v === 'rekap') loadRecap();
+  }
+
+  /* ---------- Rekap transaksi ---------- */
+  async function loadRecap() {
+    const m = $('#rekap-month').value; if (!m) return;
+    $('#loader').hidden = false;
+    try { renderRecap(await run('getRecap', m)); }
+    catch (e) { toast(e.message, 'error'); }
+    finally { $('#loader').hidden = true; }
+  }
+
+  function renderRecap(r) {
+    const n = (v) => v.toLocaleString('id-ID') + ' unit';
+    $('#rekap-stats').innerHTML = [
+      ['Stok masuk', n(r.masuk), 'plus'], ['Terjual', n(r.terjual), 'minus'], ['Rusak / lainnya', n(r.lain), 'warn'], ['Estimasi penjualan', rupiah(r.omzet), 'up']
+    ].map((x) => '<div class="stat"><div class="stat-top"><span>' + x[0] + '</span><span class="chip">' + ic(x[2]) + '</span></div><div class="value" title="' + esc(x[1]) + '">' + x[1] + '</div></div>').join('');
+    const none = '<p class="hint">Belum ada transaksi di bulan ini. Catat stok lewat menu Inventori.</p>';
+    $('#rekap-products').innerHTML = r.perProduct.length ? r.perProduct.map((p) => '<div class="li"><div class="meta"><div class="name">' + esc(p.name) + '</div><div class="s">Masuk ' + p.masuk + ' · Terjual ' + p.terjual + (p.lain ? ' · Rusak/lainnya ' + p.lain : '') + '</div></div></div>').join('') : none;
+    $('#rekap-rows').innerHTML = r.rows.length ? r.rows.map((t) => {
+      const d = t.date.slice(8, 10) + '/' + t.date.slice(5, 7) + '/' + t.date.slice(0, 4) + ' ' + t.date.slice(11), isIn = t.type === 'Masuk';
+      return '<div class="li"><div class="meta"><div class="name">' + esc(t.name) + '</div><div class="s">' + d + ' · ' + esc(t.reason) + (t.note ? ' · ' + esc(t.note) : '') + '</div></div><span class="badge ' + (isIn ? 'ok' : 'warn') + '">' + (isIn ? 'Masuk' : 'Keluar') + '</span><b>' + (isIn ? '+' : '−') + t.qty + '</b></div>';
+    }).join('') : none;
+  }
+
+  /* ---------- Catat stok (jumlah + alasan) ---------- */
+  const REASONS = { out: ['Terjual', 'Rusak/Kadaluarsa', 'Lainnya'], 'in': ['Barang datang', 'Retur', 'Lainnya'] };
+  function fillReasons() { $('#s-reason').innerHTML = REASONS[$('#s-type').value].map((r) => '<option>' + esc(r) + '</option>').join(''); }
+  function closeStock() { $('#stock-modal').hidden = true; state.stockId = null; }
+  function openStock(id) {
+    const p = state.products.find((x) => x.id === id); if (!p) return;
+    state.stockId = id;
+    $('#stock-info').textContent = p.name + ' · stok saat ini ' + p.stock;
+    $('#s-type').value = 'out'; fillReasons(); $('#s-qty').value = 1; $('#s-note').value = ''; $('#s-error').hidden = true;
+    $('#stock-modal').hidden = false; $('#s-qty').focus(); $('#s-qty').select();
+  }
+  function submitStock(ev) {
+    ev.preventDefault();
+    const p = state.products.find((x) => x.id === state.stockId); if (!p) return closeStock();
+    const qty = Number($('#s-qty').value), out = $('#s-type').value === 'out';
+    const err = (m) => { const e = $('#s-error'); e.textContent = m; e.hidden = false; };
+    if (!Number.isInteger(qty) || qty < 1) return err('Jumlah harus bilangan bulat minimal 1.');
+    if (out && qty > p.stock) return err('Jumlah melebihi stok tersedia (' + p.stock + ').');
+    if (state.pending[p.id]) return err('Perubahan sebelumnya masih diproses. Coba lagi sebentar.');
+    const reason = $('#s-reason').value, note = $('#s-note').value.trim();
+    closeStock(); adjust(p.id, out ? -qty : qty, reason, note);
+  }
+
+  /* ---------- Form produk ---------- */
+  function setPreview(url, name) { $('#preview').innerHTML = url ? '<img src="' + esc(url) + '" alt="">' : ic('up'); if (!url && name) $('#preview').textContent = name.charAt(0).toUpperCase(); }
+  function showFormError(m) { const e = $('#form-error'); e.textContent = m; e.hidden = false; }
+
+  function openModal(p) {
+    state.file = null; $('#f-file').value = ''; $('#form-error').hidden = true;
+    $('#modal-title').textContent = p ? 'Ubah produk' : 'Tambah produk';
+    $('#f-id').value = p ? p.id : ''; $('#f-name').value = p ? p.name : ''; $('#f-category').value = p ? p.category : '';
+    $('#f-status').value = p ? p.status : 'Active'; $('#f-stock').value = p ? p.stock : 0; $('#f-price').value = p ? p.price : 0;
+    $('#form').dataset.imageUrl = p ? p.imageUrl : '';
+    setPreview(p ? p.imageUrl : '', p && !p.imageUrl ? p.name : '');
+    $('#modal').hidden = false; $('#f-name').focus();
+  }
+  const closeModal = () => { $('#modal').hidden = true; };
+
+  // Kembalikan preview ke gambar tersimpan (edit) atau kondisi kosong (produk baru)
+  function restorePreview() {
+    const url = $('#form').dataset.imageUrl || '';
+    setPreview(url, !url && $('#f-id').value ? $('#f-name').value.trim() : '');
+  }
+
+  function pickFile(f) {
+    if (!f) return;
+    let err = '';
+    if (['image/jpeg', 'image/png', 'image/webp'].indexOf(f.type) === -1) err = 'Format gambar harus JPG, PNG, atau WebP.';
+    else if (f.size > 2 * 1024 * 1024) err = 'Ukuran gambar maksimal 2 MB.';
+    if (err) {
+      state.file = null;      // pilihan valid sebelumnya tidak boleh ikut terunggah
+      restorePreview();       // kembali ke gambar tersimpan / kosong
+      return showFormError(err);
+    }
+    $('#form-error').hidden = true; state.file = f;
+    const r = new FileReader(); r.onload = () => { if (state.file === f) setPreview(r.result); }; r.readAsDataURL(f);
+  }
+  const toBase64 = (file) => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(',')[1]); r.onerror = () => rej(new Error('Gagal membaca file gambar.')); r.readAsDataURL(file); });
+
+  async function submitForm(ev) {
+    ev.preventDefault(); if (state.saving) return;
+    const p = { id: $('#f-id').value, name: $('#f-name').value.trim(), category: $('#f-category').value.trim(), status: $('#f-status').value,
+      stock: Number($('#f-stock').value), price: Number($('#f-price').value), imageUrl: $('#form').dataset.imageUrl || '' };
+    if (!p.name) return showFormError('Nama produk wajib diisi.');
+    if (!p.category) return showFormError('Kategori wajib diisi.');
+    if (!Number.isInteger(p.stock) || p.stock < 0) return showFormError('Stok harus bilangan bulat 0 atau lebih.');
+    if (!(p.price >= 0)) return showFormError('Harga tidak boleh negatif.');
+    state.saving = true;
+    const btn = $('#btn-save'); btn.disabled = true; btn.textContent = 'Menyimpan…';
+    try {
+      if (state.file) { btn.textContent = 'Mengunggah gambar…'; p.imageUrl = await run('uploadImage', { name: state.file.name, type: state.file.type, data: await toBase64(state.file) }); }
+      await run(p.id ? 'updateProduct' : 'addProduct', p);
+      closeModal(); toast(p.id ? 'Produk diperbarui.' : 'Produk ditambahkan.'); await load();
+    } catch (e) { showFormError(e.message); }
+    finally { state.saving = false; btn.disabled = false; btn.textContent = 'Simpan produk'; }
+  }
+
+  async function adjust(id, d, reason, note) {
+    if (state.pending[id]) return;                       // cegah request tumpang tindih per produk
+    const p = state.products.find((x) => x.id === id);
+    if (!p || (d < 0 && p.stock === 0)) return;          // tidak boleh negatif
+    state.pending[id] = true;
+    p.stock = Math.max(0, p.stock + d); renderAll();     // optimistic UI
+    let ok = false;
+    try {
+      const result = Number(await run('adjustStock', id, d, reason || '', note || ''));
+      const cur = state.products.find((x) => x.id === id); // data bisa sudah dimuat ulang
+      if (cur && isFinite(result)) { cur.stock = Math.max(0, result); ok = true; }
+    } catch (e) { toast(e.message, 'error'); }
+    delete state.pending[id];
+    if (ok) renderAll();                                 // sinkron dengan respons server, tanpa reload penuh
+    else await load();                                   // gagal: pulihkan kondisi asli dari server
+  }
+
+  async function confirmDelete() {
+    const id = state.deleteId; if (!id) return;
+    const b = $('#confirm-yes'); b.disabled = true;
+    try { await run('deleteProduct', id); $('#confirm').hidden = true; state.deleteId = null; toast('Produk dihapus.'); await load(); }
+    catch (e) { toast(e.message, 'error'); } finally { b.disabled = false; }
+  }
+
+  function onAction(ev) {
+    const t = ev.target.closest('[data-act]'); if (!t) return;
+    const id = t.dataset.id, a = t.dataset.act;
+    if (a === 'add') openModal(null);
+    else if (a === 'edit') openModal(state.products.find((p) => p.id === id));
+    else if (a === 'stock') openStock(id);
+    else if (a === 'inc') adjust(id, 1);
+    else if (a === 'dec') adjust(id, -1);
+    else if (a === 'del') {
+      const p = state.products.find((x) => x.id === id); if (!p) return;
+      state.deleteId = id; $('#confirm-text').textContent = '"' + p.name + '" akan dihapus permanen dari inventori. Tindakan ini tidak bisa dibatalkan.';
+      $('#confirm').hidden = false;
+    }
+  }
+
+  /* ---------- Init ---------- */
+  $('#today').textContent = new Date().toLocaleDateString('id-ID', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+  document.querySelectorAll('.nav-item').forEach((b) => b.addEventListener('click', () => showView(b.dataset.view)));
+  const nowD = new Date(); $('#rekap-month').value = nowD.getFullYear() + '-' + String(nowD.getMonth() + 1).padStart(2, '0');
+  $('#rekap-month').addEventListener('change', loadRecap);
+  $('#main').addEventListener('click', onAction);
+  ['#search', '#filter-category', '#filter-status', '#filter-stock', '#sort'].forEach((s) => $(s).addEventListener(s === '#search' ? 'input' : 'change', renderTable));
+  $('#form').addEventListener('submit', submitForm);
+  $('#stock-form').addEventListener('submit', submitStock); $('#s-type').addEventListener('change', fillReasons);
+  $('#stock-cancel').addEventListener('click', closeStock); $('#stock-x').addEventListener('click', closeStock);
+  $('#btn-cancel').addEventListener('click', closeModal); $('#btn-x').addEventListener('click', closeModal);
+  $('#f-file').addEventListener('change', (e) => { pickFile(e.target.files[0]); e.target.value = ''; });
+  const drop = $('#drop');
+  ['dragenter', 'dragover'].forEach((n) => drop.addEventListener(n, (e) => { e.preventDefault(); drop.classList.add('over'); }));
+  ['dragleave', 'drop'].forEach((n) => drop.addEventListener(n, (e) => { e.preventDefault(); drop.classList.remove('over'); }));
+  drop.addEventListener('drop', (e) => pickFile(e.dataTransfer.files[0]));
+  $('#confirm-no').addEventListener('click', () => { $('#confirm').hidden = true; state.deleteId = null; });
+  $('#confirm-yes').addEventListener('click', confirmDelete);
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { closeModal(); closeStock(); $('#confirm').hidden = true; } });
+  load();
+})();
+</script>

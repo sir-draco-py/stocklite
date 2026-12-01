@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <base target="_top">
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>StockLite</title>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <?!= include('Styles'); ?>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+  <symbol id="i-dash" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="9"/><rect x="14" y="3" width="7" height="5"/><rect x="14" y="12" width="7" height="9"/><rect x="3" y="16" width="7" height="5"/></symbol>
+  <symbol id="i-box" viewBox="0 0 24 24"><path d="M16.5 9.4 7.5 4.21"/><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="M12 5v14"/></symbol>
+  <symbol id="i-minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></symbol>
+  <symbol id="i-edit" viewBox="0 0 24 24"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></symbol>
+  <symbol id="i-trash" viewBox="0 0 24 24"><path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></symbol>
+  <symbol id="i-up" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m17 8-5-5-5 5"/><path d="M12 3v12"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></symbol>
+  <symbol id="i-warn" viewBox="0 0 24 24"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></symbol>
+  <symbol id="i-chart" viewBox="0 0 24 24"><path d="M3 3v18h18"/><path d="m19 9-5 5-4-4-3 3"/></symbol>
+  <symbol id="i-swap" viewBox="0 0 24 24"><path d="M8 3 4 7l4 4"/><path d="M4 7h16"/><path d="m16 21 4-4-4-4"/><path d="M20 17H4"/></symbol>
+</defs></svg>
+
+<div class="app">
+  <aside class="sidebar">
+    <div class="brand"><span class="brand-mark"><svg class="ic"><use href="#i-box"/></svg></span><span>StockLite</span></div>
+    <nav class="nav">
+      <button class="nav-item active" data-view="dashboard"><svg class="ic"><use href="#i-dash"/></svg><span>Dashboard</span></button>
+      <button class="nav-item" data-view="inventory"><svg class="ic"><use href="#i-box"/></svg><span>Inventori</span></button>
+      <button class="nav-item" data-view="rekap"><svg class="ic"><use href="#i-chart"/></svg><span>Rekap</span></button>
+    </nav>
+  </aside>
+
+  <main class="main" id="main">
+    <div id="loader" class="loader" hidden><span class="spinner"></span>Memuat data…</div>
+
+    <section id="view-dashboard" class="view">
+      <header class="page-head">
+        <div><h1>Dashboard</h1><p class="sub">Ringkasan kondisi stok toko Anda · <span id="today"></span></p></div>
+        <button class="btn btn-primary" data-act="add"><svg class="ic"><use href="#i-plus"/></svg>Tambah produk</button>
+      </header>
+      <div class="stats" id="stats"></div>
+      <div class="grid-2">
+        <div class="card"><h2>Distribusi per kategori</h2><div id="cats"></div></div>
+        <div class="card"><h2>Kondisi stok</h2><div id="health"></div></div>
+        <div class="card"><h2>Perlu perhatian</h2><div id="attention"></div></div>
+        <div class="card"><h2>Produk terbaru</h2><div id="recent"></div></div>
+      </div>
+    </section>
+
+    <section id="view-inventory" class="view" hidden>
+      <header class="page-head">
+        <div><h1>Inventori</h1><p class="sub" id="count"></p></div>
+        <button class="btn btn-primary" data-act="add"><svg class="ic"><use href="#i-plus"/></svg>Tambah produk</button>
+      </header>
+      <div class="toolbar">
+        <div class="search"><svg class="ic"><use href="#i-search"/></svg><input type="search" id="search" placeholder="Cari nama produk" aria-label="Cari nama produk"></div>
+        <select id="filter-category" aria-label="Kategori"></select>
+        <select id="filter-status" aria-label="Status"><option value="">Semua status</option><option value="Active">Aktif</option><option value="Inactive">Nonaktif</option></select>
+        <select id="filter-stock" aria-label="Kondisi stok"><option value="">Semua kondisi stok</option><option value="ok">Tersedia</option><option value="low">Stok rendah</option><option value="out">Habis</option></select>
+        <select id="sort" aria-label="Urutkan"><option value="new">Terbaru</option><option value="name">Nama A–Z</option><option value="stock-asc">Stok terendah</option><option value="stock-desc">Stok tertinggi</option><option value="price-desc">Harga tertinggi</option></select>
+      </div>
+      <div class="card table-card">
+        <table>
+          <thead><tr><th>Produk</th><th class="hide-sm">Kategori</th><th class="num hide-sm">Harga</th><th>Stok</th><th>Status</th><th></th></tr></thead>
+          <tbody id="rows"></tbody>
+        </table>
+        <div id="empty" class="empty" hidden></div>
+      </div>
+    </section>
+    <section id="view-rekap" class="view" hidden>
+      <header class="page-head">
+        <div><h1>Rekap transaksi</h1><p class="sub">Stok masuk dan keluar per bulan. Penjualan dihitung dari stok keluar berstatus Terjual.</p></div>
+        <input type="month" id="rekap-month" aria-label="Pilih bulan">
+      </header>
+      <div class="stats" id="rekap-stats"></div>
+      <div class="grid-2">
+        <div class="card"><h2>Per produk</h2><div id="rekap-products"></div></div>
+        <div class="card"><h2>Riwayat transaksi</h2><div id="rekap-rows"></div></div>
+      </div>
+    </section>
+  </main>
+</div>
+
+<div class="overlay" id="modal" hidden>
+  <form class="modal" id="form" novalidate>
+    <div class="modal-head"><h2 id="modal-title">Tambah produk</h2><button type="button" class="icon-btn" id="btn-x" aria-label="Tutup"><svg class="ic"><use href="#i-x"/></svg></button></div>
+    <input type="hidden" id="f-id">
+    <label>Nama produk<input id="f-name" maxlength="100" placeholder="Contoh: Kopi Arabika 250 g" required></label>
+    <div class="row">
+      <label>Kategori<input id="f-category" maxlength="50" list="category-list" placeholder="Contoh: Minuman" required></label>
+      <label>Status<select id="f-status"><option value="Active">Aktif</option><option value="Inactive">Nonaktif</option></select></label>
+    </div>
+    <datalist id="category-list"></datalist>
+    <div class="row">
+      <label>Stok<input id="f-stock" type="number" min="0" step="1" value="0" required></label>
+      <label>Harga (Rp)<input id="f-price" type="number" min="0" step="1" value="0" required></label>
+    </div>
+    <div class="field-label">Gambar produk</div>
+    <div class="drop" id="drop">
+      <div class="thumb lg" id="preview"></div>
+      <div class="drop-text">
+        <div><label for="f-file" class="link">Pilih file</label> atau seret gambar ke sini</div>
+        <p class="hint">JPG, PNG, atau WebP · maksimal 2 MB</p>
+      </div>
+      <input id="f-file" type="file" accept="image/jpeg,image/png,image/webp" hidden>
+    </div>
+    <p class="form-error" id="form-error" hidden></p>
+    <div class="actions">
+      <button type="button" class="btn" id="btn-cancel">Batal</button>
+      <button type="submit" class="btn btn-primary" id="btn-save">Simpan produk</button>
+    </div>
+  </form>
+</div>
+
+<div class="overlay" id="confirm" hidden>
+  <div class="modal small">
+    <h2>Hapus produk?</h2>
+    <p class="sub" id="confirm-text"></p>
+    <div class="actions">
+      <button class="btn" id="confirm-no">Batal</button>
+      <button class="btn btn-danger" id="confirm-yes">Hapus produk</button>
+    </div>
+  </div>
+</div>
+
+<div class="overlay" id="stock-modal" hidden>
+  <form class="modal small" id="stock-form" novalidate>
+    <div class="modal-head"><h2>Catat stok</h2><button type="button" class="icon-btn" id="stock-x" aria-label="Tutup"><svg class="ic"><use href="#i-x"/></svg></button></div>
+    <p class="sub" id="stock-info" style="margin:-8px 0 14px"></p>
+    <div class="row">
+      <label>Jenis<select id="s-type"><option value="out">Stok keluar</option><option value="in">Stok masuk</option></select></label>
+      <label>Jumlah<input id="s-qty" type="number" min="1" step="1" value="1" required></label>
+    </div>
+    <label>Alasan<select id="s-reason"></select></label>
+    <label>Catatan (opsional)<input id="s-note" maxlength="100" placeholder="Contoh: croissant sisa kemarin"></label>
+    <p class="form-error" id="s-error" hidden></p>
+    <div class="actions">
+      <button type="button" class="btn" id="stock-cancel">Batal</button>
+      <button type="submit" class="btn btn-primary">Simpan</button>
+    </div>
+  </form>
+</div>
+
+<div id="toasts" class="toasts" aria-live="polite"></div>
+<?!= include('JavaScript'); ?>
+</body>
+</html>
